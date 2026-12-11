@@ -55,6 +55,11 @@
  *  2) pivotToJeongsiOnly 선택 후 ▶ 실행 — 수시 8개교·면접Q&A·수시 전용
  *     할일·일정을 정리하고 정시 중심 할일·일정으로 재정비합니다 (한 번만
  *     실행하면 되지만, 다시 실행해도 안전합니다)
+ *
+ * [2026.12.11 — 실제 수능 성적표 반영] 영어 4등급(추정 2등급보다 낮음) 등
+ * 실제 성적을 반영하고, 수능 의존 전형에 재계산 필요 경고를 남깁니다:
+ *  1) 이 파일 전체를 덮어쓰기 저장 후 "새 버전"으로 재배포
+ *  2) applyRealSuneungScore 선택 후 ▶ 실행 (여러 번 실행해도 안전)
  */
 
 const SHEET_NAMES = {
@@ -596,6 +601,68 @@ function pivotToJeongsiOnly() {
   scheduleRows.forEach(r => _upsert('schedule', _rowObj('schedule', r)));
 
   Logger.log('정시 전환 완료: 수시 universities 12개·interview 25개·옛todos 44개·옛schedule 31개 삭제, 정시 todos +4·schedule 9개 재정비');
+}
+
+/* ============================================================
+ * 실제 수능 성적표 반영 (2026.12.11 성적표 확인)
+ *  - 영어가 4등급으로 나와 기존 추정치(2등급)보다 2등급 낮음. 국어·수학·
+ *    탐구 백분위도 전반적으로 낮게 나옴(국어28·수학6·탐구34·31).
+ *  - 영어·한국사는 절대평가라 학교별 환산표(등급→점수)가 달라, 이 함수는
+ *    실제 원점수만 기록하고 universities 메모에는 "재계산 필요" 경고만
+ *    남긴다 — 진학사·유웨이 등 공식 환산 계산기로 재확인 전까지는
+ *    기존 추정 등급·컷 비교는 신뢰하지 말 것.
+ *  - 우석대(나군, 내신 교과전형)·신구대 학생부전형은 수능과 무관해 영향 없음.
+ *  - 실행 방법: Apps Script 편집기 함수 선택 드롭다운에서
+ *    "applyRealSuneungScore" 선택 후 ▶ 실행 (여러 번 실행해도 안전)
+ * ============================================================ */
+function applyRealSuneungScore() {
+  const now = new Date().toISOString();
+
+  // 1) 실제 성적 원점수 기록 (grades 시트에 '수능' 학년으로 추가)
+  const scoreRows = [
+    ['n1', '수능', '', '한국사', '', '', 6, '절대평가(6등급)'],
+    ['n2', '수능', '', '국어(화법과 작문)', 87, '', 6, '표준점수87·백분위28'],
+    ['n3', '수능', '', '수학(확률과 통계)', 69, '', 8, '표준점수69·백분위6 — 매우 낮음'],
+    ['n4', '수능', '', '영어', '', '', 4, '절대평가 — 기존 추정 2등급보다 2등급 낮음'],
+    ['n5', '수능', '', '탐구(생활과 윤리)', 45, '', 6, '표준점수45·백분위34'],
+    ['n6', '수능', '', '탐구(사회·문화)', 45, '', 6, '표준점수45·백분위31']
+  ];
+  scoreRows.forEach(r => _upsert('grades', _rowObj('grades', r)));
+
+  // 2) 전체 성적표 메모
+  _upsert('notes', _rowObj('notes', ['note-suneung-2026',
+    '2026-12-11',
+    '2027학년도 수능 성적표 확인. 한국사6·국어6(표준87/백분28)·수학8(표준69/백분6)·영어4·탐구(생활과윤리)6(표준45/백분34)·탐구(사회문화)6(표준45/백분31). 영어가 기존 추정(2등급)보다 2등급 낮게 나와 수능 비중이 큰 전형(나사렛대·화성의과학대·청운대·신구대 수능전형)은 전부 재계산 필요. 우석대 나군(교과전형)·신구대 학생부전형은 내신 기반이라 영향 없음.'
+  ]));
+
+  // 3) 수능 의존 전형 memo에 경고 플래그 — status를 '재계산필요'로, 기존 memo 앞에 경고 추가
+  const warn = '⚠️ 2026.12.11 실제 성적 확인: 영어4등급(추정 2등급보다 2등급 낮음)·국어6(백분28)·수학8(백분6)·탐구34/31. 아래 컷 비교는 전부 추정치 기준이라 재계산 전까지 참고만 할 것 — 진학사/유웨이 환산점수 계산기로 재확인 필요.\n';
+  const idsToWarn = ['j7','j9','j10','j13','j14','j15'];
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ss.getSheetByName(SHEET_NAMES.universities);
+  const head = HEADERS.universities;
+  const data = sh.getDataRange().getValues();
+  const idCol = head.indexOf('id');
+  const memoCol = head.indexOf('memo');
+  const statusCol = head.indexOf('status');
+  for (let i = 1; i < data.length; i++) {
+    const id = data[i][idCol];
+    if (idsToWarn.indexOf(id) === -1) continue;
+    const curMemo = data[i][memoCol] || '';
+    if (curMemo.indexOf('2026.12.11 실제 성적') === -1) {
+      sh.getRange(i + 1, memoCol + 1).setValue(warn + curMemo);
+    }
+    sh.getRange(i + 1, statusCol + 1).setValue('재계산필요');
+  }
+
+  // 4) 긴급 할일 추가 — 수능 가채점 비교 할일(t55)은 완료 처리하고 새 긴급 할일 추가
+  const t55 = (_readAll('todos') || []).find(t => t.id === 't55');
+  if (t55) { t55.done = true; _upsert('todos', t55); }
+  _upsert('todos', _rowObj('todos', ['t59', '부모', '정시준비',
+    '[긴급] 진학사·유웨이 정시 환산점수 계산기에 실제 수능 성적 입력 — 나사렛대·화성의과학대·청운대·신구대 가/나/다군 재평가 (원서접수 1/4 전 필수)',
+    '2026-12-14', 'high', false, now]));
+
+  Logger.log('실제 수능 성적 반영 완료: grades +6, notes +1, universities 6건 경고플래그, todos 긴급항목 추가');
 }
 
 /* ============================================================
